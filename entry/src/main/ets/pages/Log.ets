@@ -27,6 +27,7 @@ export struct Log {
   @Local selectedFilter: number = 1
   @Local showLoadingProgress: boolean = false
   @Local displayLogs: LogEntry[] = []
+  private exportingLogs: boolean = false
 
   private filterOptions: SelectOption[] = [
     { value: 'DEBUG' },
@@ -89,9 +90,9 @@ export struct Log {
     try { this.getUIContext().getPromptAction().showToast({ message: '日志已复制', duration: 500 }) } catch (_) {}
   }
 
-  async shareLogs() {
+  async shareLogs(): Promise<void> {
     const ctx = this.context
-    if (ctx === undefined) {
+    if (ctx === undefined || this.exportingLogs) {
       return
     }
     const dir = ctx.cacheDir
@@ -99,22 +100,28 @@ export struct Log {
     const name = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}_${String(now.getHours()).padStart(2, '0')}_${String(now.getMinutes()).padStart(2, '0')}_${String(now.getSeconds()).padStart(2, '0')}.log`
     const filePath = `${dir}/${name}`
 
-    let files: string[] = []
-    try { files = fileIo.listFileSync(dir) } catch (_) {}
-    for (const f of files) {
-      if (f.endsWith('.log') && f !== name) {
-        try {
-          fileIo.unlinkSync(`${dir}/${f}`)
-        } catch {}
-      }
-    }
-
-    const content = this.filteredLogs.map((log: LogEntry) => `${log.timestamp} ${log.message}`).join('\n')
+    const content: string = this.filteredLogs.map((log: LogEntry) => `${log.timestamp} ${log.message}`).join('\n')
+    this.exportingLogs = true
     try {
-      const file = fileIo.openSync(filePath, fileIo.OpenMode.CREATE | fileIo.OpenMode.WRITE_ONLY)
-      fileIo.writeSync(file.fd, content)
-      fileIo.closeSync(file)
-    } catch (_) {}
+      let files: string[] = []
+      try { files = await fileIo.listFile(dir) } catch (_) {}
+      for (const f of files) {
+        if (f.endsWith('.log') && f !== name) {
+          try { await fileIo.unlink(`${dir}/${f}`) } catch (_) {}
+        }
+      }
+
+      const file: fileIo.File = await fileIo.open(filePath, fileIo.OpenMode.CREATE | fileIo.OpenMode.WRITE_ONLY)
+      try {
+        await fileIo.write(file.fd, content)
+      } finally {
+        await fileIo.close(file)
+      }
+    } catch (_) {
+      return
+    } finally {
+      this.exportingLogs = false
+    }
 
     const uri = fileUri.getUriFromPath(filePath)
     let utdTypeId: string | undefined
